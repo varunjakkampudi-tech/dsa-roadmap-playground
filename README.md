@@ -2,7 +2,7 @@
 
 An interactive, in-browser playground to master Data Structures & Algorithms the
 **pattern-first** way — read a full walkthrough for each question, practice in
-modern ES6 JavaScript, run it safely, and compare against the reference Python
+modern ES6 JavaScript, run it in a browser worker, and compare against the reference Python
 solution. Built with **vanilla JS + the Monaco editor** (the engine behind VS
 Code), no build step required.
 
@@ -20,7 +20,7 @@ Code), no build step required.
   takeaway.
 - **Monaco editor** with syntax highlighting, IntelliSense/function suggestions,
   and code formatting.
-- **Run** — execute your JavaScript in a sandboxed Web Worker (with an
+- **Run** — execute your JavaScript in a dedicated Web Worker (with an
   infinite-loop timeout).
 - **Multiple solutions per problem** with independent tabs and execution timing.
 - **Gamification** — XP, daily streaks, achievement badges, confetti, and four
@@ -28,6 +28,24 @@ Code), no build step required.
 - **Common login** with isolated per-name progress.
 - **Export / Import** your progress as a JSON backup.
 - Auto-saves everything to `localStorage`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Catalog[Problem catalog] --> App[App controller]
+    Editor[Monaco or textarea] <--> App
+    App --> Runner[Dedicated Web Worker]
+    Runner --> Results[Run or check results]
+    App <--> Storage[Browser local storage]
+```
+
+GitHub Pages serves the static app; the controller coordinates the problem
+catalog, editor, runner, and browser-local progress. Monaco and formatting
+assets load from CDNs; the editor falls back to a textarea if Monaco does not
+load. The worker keeps practice execution off the UI thread and times out
+long-running code. It is not a security boundary for untrusted code: run only
+code you wrote or have reviewed. Progress is stored on this browser, not on a server.
 
 ## Run locally
 
@@ -40,6 +58,12 @@ npx serve .
 ```
 
 Then open `index.html`.
+
+## Verify runner cleanup
+
+On Node.js 22 or newer, run `node --test test/code-runner.test.cjs`. The tests
+stub browser worker APIs and exercise cleanup paths; they are not browser
+integration tests.
 
 ## Sign in
 
@@ -71,7 +95,7 @@ js/
   StorageService.js # per-user localStorage persistence + export/import
   RankService.js    # rank ladder logic
   AchievementService.js
-  CodeRunner.js     # sandboxed Web Worker runner + benchmark
+  CodeRunner.js     # Web Worker runner + benchmark
   MonacoEditor.js   # Monaco wrapper (with textarea fallback)
   tests.js          # hidden validation fixtures
   views.js          # presentation layer
