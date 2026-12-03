@@ -108,25 +108,44 @@ DSA.CodeRunner = class CodeRunner {
 
   _spawn(payload, onDone) {
     let worker;
+    let workerUrl;
     try {
       const blob = new Blob([CodeRunner.workerSource], { type: "application/javascript" });
-      worker = new Worker(URL.createObjectURL(blob));
+      workerUrl = URL.createObjectURL(blob);
+      worker = new Worker(workerUrl);
     } catch (err) {
+      if (workerUrl) URL.revokeObjectURL(workerUrl);
       onDone({ ok: false, logs: [{ type: "error", text: "Could not start runner: " + err.message }] });
       return;
     }
 
-    const timer = setTimeout(() => {
+    let finished = false;
+    let timer;
+    const finish = (result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
       worker.terminate();
-      onDone({
+      URL.revokeObjectURL(workerUrl);
+      onDone(result);
+    };
+    const fail = (message) =>
+      finish({ ok: false, logs: [{ type: "error", text: message }] });
+
+    timer = setTimeout(() => {
+      finish({
         ok: false,
         logs: [{ type: "meta", text: "⏱ Timed out after " + (this.timeoutMs / 1000) + "s — possible infinite loop. Execution terminated." }],
       });
     }, this.timeoutMs);
 
-    worker.onmessage = (e) => { clearTimeout(timer); worker.terminate(); onDone(e.data); };
-    worker.onerror = (e) => { clearTimeout(timer); worker.terminate(); onDone({ ok: false, logs: [{ type: "error", text: e.message || "Runtime error" }] }); };
-    worker.postMessage(payload);
+    worker.onmessage = (event) => finish(event.data);
+    worker.onerror = (event) => fail(event.message || "Runtime error");
+    try {
+      worker.postMessage(payload);
+    } catch (err) {
+      fail(err.message || "Could not send code to runner");
+    }
   }
 
   run(code, onDone) {
