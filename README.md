@@ -45,6 +45,18 @@ Open `http://127.0.0.1:8000/`. Monaco loads from a CDN; the app has a textarea f
 
 [Progress storage](js/StorageService.js) is in the current browser's local storage and is separate for each origin. Export before changing browsers, devices, or local-server ports, then import on the new origin. The app has no server-side backup.
 
+## Verify runner cleanup
+
+Run the worker lifecycle regression tests with Node.js 22 or newer:
+
+```sh
+node --test test/code-runner.test.cjs
+```
+
+These tests cover successful results, worker errors, timeouts, constructor failure,
+and post failures with stubbed browser APIs. A browser smoke test should also
+check that actual worker runs return output and release their Blob URLs.
+
 ## Demo profile gate
 
 [The local gate](js/AuthService.js) uses the shared demo password documented in the source. It separates progress by name in one browser; it is not real authentication, does not encrypt progress, and should not be used to protect private data.
