@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -20,6 +21,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    env:
+      # The run ID is reused on retries; the attempt number is not.
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,9 +32,31 @@ jobs:
         with:
           enablement: true
       - name: Upload artifact
+        id: pages_upload
         uses: actions/upload-pages-artifact@v3
         with:
+          name: ${{ env.PAGES_ARTIFACT }}
           path: "."
+      - name: Wait for the uploaded artifact to be visible
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOADED_ARTIFACT_ID: ${{ steps.pages_upload.outputs.artifact_id }}
+        run: |
+          if [[ ! "$UPLOADED_ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::The Pages upload did not return an artifact ID."
+            exit 1
+          fi
+          for attempt in {1..8}; do
+            artifact_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              -f name="$PAGES_ARTIFACT" --jq 'if .total_count == 1 then .artifacts[0].id else empty end') || artifact_id=""
+            if [[ "$artifact_id" == "$UPLOADED_ARTIFACT_ID" ]]; then exit 0; fi
+            if [[ "$attempt" != "8" ]]; then sleep 2; fi
+          done
+          echo "::error::The Pages artifact $PAGES_ARTIFACT did not become visible as the artifact uploaded by this attempt."
+          exit 1
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}
