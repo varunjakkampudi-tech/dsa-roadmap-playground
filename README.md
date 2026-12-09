@@ -47,16 +47,16 @@ Open `http://127.0.0.1:8000/`. Monaco loads from a CDN; the app has a textarea f
 
 ## Verify runner cleanup
 
-Run the worker lifecycle regression tests with Node.js 22 or newer:
+Run the worker and editor regression tests with Node.js 22 or newer:
 
 ```sh
-node --test test/code-runner.test.cjs
+node --test test/code-runner.test.cjs test/editor-autosave.test.cjs
 ```
 
 GitHub Actions runs the same tests on pull requests and pushes to the default branch.
 
 These tests cover successful results, worker errors, timeouts, constructor failure,
-and post failures with stubbed browser APIs. A browser smoke test should also
+and post failures with stubbed browser APIs, plus pending drafts during tab changes, resets, and backup import/export. A browser smoke test should also
 check that actual worker runs return output and release their Blob URLs.
 
 ## Demo profile gate

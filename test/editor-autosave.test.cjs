@@ -1,0 +1,168 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function makeApp({ modelChange = false, confirm = () => true } = {}) {
+  const data = new Map();
+  const timers = new Map();
+  let latest = 0;
+  let exported;
+  let reloadCount = 0;
+  const sandbox = vm.createContext({
+    document: {
+      addEventListener() {},
+      body: { appendChild() {} },
+      createElement() { return { click() {}, remove() {} }; },
+    },
+    Blob: class { constructor(parts) { exported = parts[0]; } },
+    URL: { createObjectURL() { return "blob:fake"; } },
+    FileReader: class {
+      readAsText(file) { this.result = file.text; this.onload(); }
+    },
+    location: { reload() { reloadCount++; } },
+    localStorage: {
+      getItem(key) { return data.get(key) ?? null; },
+      setItem(key, value) { data.set(key, value); },
+    },
+    setTimeout(callback) { timers.set(++latest, callback); return latest; },
+    clearTimeout(id) { timers.delete(id); },
+    confirm,
+  });
+  sandbox.window = sandbox;
+  for (const script of ["util", "StorageService", "AppController"]) {
+    const source = readFileSync(path.resolve(__dirname, "../js", script + ".js"), "utf8");
+    vm.runInContext(source, sandbox, { filename: script + ".js" });
+  }
+
+  const app = Object.create(sandbox.DSA.AppController.prototype);
+  const problem = { id: "example", title: "Sample Problem" };
+  const file = (slot) => sandbox.DSA.util.fileName(problem, slot);
+  let value = "";
+  app.current = problem;
+  app.storage = new sandbox.DSA.StorageService();
+  app.activeSlot = 1;
+  app.editorView = {
+    getValue: () => value,
+    setValue(next) {
+      value = next;
+      // Monaco emits a synchronous content-change event; textarea fallback does not.
+      if (modelChange) app._autosave(value);
+    },
+    setFile() {},
+    focus() {},
+  };
+  for (const method of ["_renderTabs", "_renderPerf", "_updateCompleteBtn",
+    "renderSidebar", "refreshProgress", "refreshStats"]) {
+    app[method] = () => {};
+  }
+  app.toast = { show() {} };
+  return {
+    app,
+    download: () => exported,
+    reloads: () => reloadCount,
+    file,
+    value: () => value,
+    type(text) { value = text; app._autosave(text); },
+    tick() {
+      for (const [id, callback] of Array.from(timers)) {
+        if (timers.delete(id)) callback();
+      }
+    },
+  };
+}
+
+test("fallback editor reset does not let the pending draft return", () => {
+  const { app, file, type, tick, value } = makeApp();
+  type("draft waiting for autosave");
+  app.resetCode();
+  tick();
+  assert.equal(app.storage.getCode(file(1)), undefined);
+  assert.equal(value(), "");
+});
+
+test("closing the active tab discards its pending code even when its slot is reused", () => {
+  const { app, file, type, tick, value } = makeApp();
+  app.addSolution();
+  type("pending deleted solution");
+  app.removeSolution(2);
+  tick();
+  assert.equal(app.storage.getCode(file(2)), undefined);
+  app.addSolution();
+  assert.equal(app.activeSlot, 2);
+  assert.equal(value(), "");
+});
+
+test("closing a different tab preserves current unsaved typing in Monaco", () => {
+  const { app, file, type, tick, value } = makeApp({ modelChange: true });
+  app.addSolution();
+  type("keep this current solution");
+  app.removeSolution(1);
+  tick();
+  assert.equal(value(), "keep this current solution");
+  assert.equal(app.storage.getCode(file(2)), "keep this current solution");
+});
+
+test("switching tabs flushes the latest edit to its original slot", () => {
+  const { app, file, type, tick, value } = makeApp({ modelChange: true });
+  app.addSolution();
+  type("slot two");
+  app.switchSolution(1);
+  type("slot one");
+  tick();
+  assert.equal(app.storage.getCode(file(2)), "slot two");
+  assert.equal(app.storage.getCode(file(1)), "slot one");
+  app.switchSolution(2);
+  assert.equal(value(), "slot two");
+});
+
+test("reset all cancels pending writes and returns the UI to the first slot", () => {
+  const { app, file, type, tick, value } = makeApp();
+  app.addSolution();
+  type("pending before full reset");
+  app.resetAll();
+  tick();
+  assert.equal(app.activeSlot, 1);
+  assert.equal(value(), "");
+  assert.equal(app.storage.getCode(file(2)), undefined);
+  type("fresh first slot");
+  tick();
+  assert.equal(app.storage.getCode(file(1)), "fresh first slot");
+});
+
+test("canceling a reset leaves the pending draft intact", () => {
+  const { app, file, type, tick } = makeApp({ confirm: () => false });
+  type("do not discard");
+  app.resetAll();
+  tick();
+  assert.equal(app.storage.getCode(file(1)), "do not discard");
+});
+
+
+test("export includes the latest edit even before autosave fires", () => {
+  const { app, file, type, download } = makeApp();
+  type("include this pending draft");
+  app._exportProgress();
+  assert.equal(JSON.parse(download()).code[file(1)], "include this pending draft");
+});
+
+test("verified import replaces the pending draft without a later stale write", () => {
+  const { app, file, type, tick, reloads } = makeApp();
+  type("old unsaved draft");
+  const text = JSON.stringify({ code: { [file(1)]: "from backup" } });
+  app._importProgress({ target: { files: [{ text }], value: "backup.json" } });
+  app._persistCode(); // beforeunload
+  tick();
+  assert.equal(reloads(), 1);
+  assert.equal(app.storage.getCode(file(1)), "from backup");
+});
+
+test("an invalid import does not clear the pending draft", () => {
+  const { app, file, type, tick, reloads } = makeApp();
+  type("keep this draft when import fails");
+  app._importProgress({ target: { files: [{ text: "invalid JSON" }], value: "bad.json" } });
+  tick();
+  assert.equal(reloads(), 0);
+  assert.equal(app.storage.getCode(file(1)), "keep this draft when import fails");
+});

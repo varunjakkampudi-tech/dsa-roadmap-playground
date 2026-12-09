@@ -127,6 +127,7 @@ window.DSA = window.DSA || {};
     }
 
     _exportProgress() {
+      this._persistCode();
       const data = this.storage.exportState();
       const blob = new Blob([data], { type: "application/json" });
       const a = document.createElement("a");
@@ -145,8 +146,8 @@ window.DSA = window.DSA || {};
       reader.onload = () => {
         try {
           this.storage.importState(reader.result);
-          this.toast.show({ icon: "✅", title: "Progress imported", msg: "Reloading…" });
-          setTimeout(() => location.reload(), 700);
+          this._cancelAutosave();
+          location.reload();
         } catch (err) {
           this.toast.show({ icon: "⚠", title: "Import failed", msg: err.message });
         }
@@ -270,7 +271,7 @@ window.DSA = window.DSA || {};
       const file = util.fileName(this.current, this.activeSlot);
       this.editorView.setFile(file);
       const saved = this.storage.getCode(file);
-      this.editorView.setValue(saved != null ? saved : "");
+      this._setEditorValue(saved != null ? saved : "");
     }
 
     _renderTabs() {
@@ -309,6 +310,8 @@ window.DSA = window.DSA || {};
       const slots = this.storage.getSolutions(this.current.id);
       if (slots.length <= 1) return;
       if (!confirm("Delete this solution? Its code will be removed.")) return;
+      if (slot === this.activeSlot) this._cancelAutosave();
+      else this._persistCode();
       this.storage.clearCode(util.fileName(this.current, slot));
       this.storage.removeSolution(this.current.id, slot);
       this.activeSlot = this.storage.getActiveSolution(this.current.id);
@@ -428,15 +431,22 @@ window.DSA = window.DSA || {};
 
     resetCode() {
       if (!this.current) return;
-      this.editorView.setValue("");
+      this._cancelAutosave();
+      this._setEditorValue("");
       this.storage.clearCode(util.fileName(this.current, this.activeSlot));
     }
 
     resetAll() {
       if (!confirm("⚠️ Reset EVERYTHING?\n\nThis clears all solved progress, XP, streaks, and every solution you've written. This cannot be undone.")) return;
       if (!confirm("Are you absolutely sure? This is your last chance — click OK to permanently erase all your data.")) return;
+      this._cancelAutosave();
       this.storage.reset();
-      if (this.current) this.editorView.setValue("");
+      if (this.current) {
+        this.activeSlot = this.storage.getActiveSolution(this.current.id);
+        this._loadActiveSolution();
+        this._renderTabs();
+        this._renderPerf();
+      }
       this._updateCompleteBtn();
       this.renderSidebar();
       this.refreshProgress();
@@ -445,15 +455,33 @@ window.DSA = window.DSA || {};
     }
 
     // ---- helpers ----
-    _autosave(val) {
-      if (!this.current) return;
+    _setEditorValue(value) {
+      // Monaco emits change events for programmatic loads; they are not user edits.
+      this._settingEditorValue = true;
+      try {
+        this.editorView.setValue(value);
+      } finally {
+        this._settingEditorValue = false;
+      }
+    }
+
+    _autosave(value) {
+      if (!this.current || this._settingEditorValue) return;
+      this._cancelAutosave();
+      this._pendingSave = { file: util.fileName(this.current, this.activeSlot), value };
+      this._saveTimer = setTimeout(() => this._persistCode(), 400);
+    }
+
+    _cancelAutosave() {
       clearTimeout(this._saveTimer);
-      const file = util.fileName(this.current, this.activeSlot);
-      this._saveTimer = setTimeout(() => this.storage.setCode(file, val), 400);
+      this._saveTimer = null;
+      this._pendingSave = null;
     }
 
     _persistCode() {
-      if (this.current) this.storage.setCode(util.fileName(this.current, this.activeSlot), this.editorView.getValue());
+      const pending = this._pendingSave;
+      this._cancelAutosave();
+      if (pending) this.storage.setCode(pending.file, pending.value);
     }
 
     _updateCompleteBtn() {
