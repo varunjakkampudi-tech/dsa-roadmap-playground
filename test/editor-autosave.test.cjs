@@ -213,3 +213,70 @@ test("an import that browser storage cannot save does not replace the session", 
   assert.equal(app.storage.exportState(), before);
   assert.deepEqual(JSON.parse(persisted()), JSON.parse(before));
 });
+
+test("an asynchronous format can only replace the current editor revision", async () => {
+  const events = new Map();
+  const jobs = [];
+  const changes = [];
+  const textarea = {
+    setAttribute() {},
+    addEventListener(name, callback) { events.set(name, callback); },
+  };
+  const sandbox = vm.createContext({
+    document: { createElement: () => textarea },
+    prettier: { format: (code) => new Promise((resolve, reject) => jobs.push({ code, resolve, reject })) },
+    prettierPlugins: {},
+  });
+  sandbox.window = sandbox;
+  vm.runInContext(readFileSync(path.resolve(__dirname, "../js/MonacoEditor.js"), "utf8"), sandbox);
+  const host = { innerHTML: "", appendChild() {} };
+  const editor = new sandbox.DSA.MonacoEditor(host, { textContent: "" }, {
+    onChange: (text) => changes.push(text),
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  editor.setEnabled(true);
+  editor.setFile("first.js");
+  editor.setValue("a");
+  editor.format();
+  assert.equal(jobs[0].code, "a");
+  editor.setFile("second.js");
+  editor.setValue("b");
+  jobs.shift().resolve("obsolete first");
+  await flush();
+  assert.equal(editor.getValue(), "b");
+  assert.deepEqual(changes, []);
+
+  editor.format();
+  textarea.value = "edited";
+  events.get("input")();
+  jobs.shift().resolve("obsolete edit");
+  await flush();
+  assert.equal(editor.getValue(), "edited");
+
+  editor.format();
+  textarea.selectionStart = textarea.selectionEnd = 0;
+  events.get("keydown")({ key: "Tab", preventDefault() {} });
+  jobs.shift().resolve("obsolete indent");
+  await flush();
+  assert.equal(editor.getValue(), "    edited");
+  assert.deepEqual(changes, ["edited", "    edited"]);
+
+  editor.format();
+  editor.format();
+  jobs.pop().resolve("formatted\n");
+  await flush();
+  jobs.shift().resolve("out-of-order");
+  await flush();
+  assert.equal(editor.getValue(), "formatted");
+
+  let fallbacks = 0;
+  editor._monacoFormat = () => fallbacks++;
+  editor.format();
+  editor.setValue("");
+  jobs.shift().reject(new Error("stale formatter failure"));
+  await flush();
+  assert.equal(fallbacks, 0);
+  assert.equal(editor.getValue(), "");
+  assert.deepEqual(changes, ["edited", "    edited", "formatted"]);
+});
