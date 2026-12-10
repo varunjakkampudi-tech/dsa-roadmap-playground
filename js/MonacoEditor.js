@@ -19,6 +19,7 @@ DSA.MonacoEditor = class MonacoEditor {
     this.isFallback = false;
     this._buffer = "";
     this._enabled = false;
+    this._revision = 0;
 
     this._load();
   }
@@ -120,9 +121,7 @@ DSA.MonacoEditor = class MonacoEditor {
     this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
       if (this.onRun) this.onRun();
     });
-    this.editor.onDidChangeModelContent(() => {
-      if (this.onChange) this.onChange(this.getValue());
-    });
+    this.editor.onDidChangeModelContent(() => this._didChange(this.getValue()));
 
     this.ready = true;
   }
@@ -145,15 +144,24 @@ DSA.MonacoEditor = class MonacoEditor {
         const s = ta.selectionStart, en = ta.selectionEnd;
         ta.value = ta.value.slice(0, s) + "    " + ta.value.slice(en);
         ta.selectionStart = ta.selectionEnd = s + 4;
+        this._didChange(ta.value);
       }
     });
-    ta.addEventListener("input", () => { if (this.onChange) this.onChange(ta.value); });
+    ta.addEventListener("input", () => this._didChange(ta.value));
     this.host.appendChild(ta);
     this._ta = ta;
   }
 
+  _didChange(value) {
+    this._revision++;
+    if (this.onChange) this.onChange(value);
+  }
+
   // ---- public interface (matches the controller's expectations) ----
-  setFile(name) { this.titleEl.textContent = name; }
+  setFile(name) {
+    this._revision++;
+    this.titleEl.textContent = name;
+  }
 
   getValue() {
     if (this.isFallback) return this._ta.value;
@@ -161,6 +169,7 @@ DSA.MonacoEditor = class MonacoEditor {
   }
 
   setValue(v) {
+    this._revision++;
     this._buffer = v || "";
     if (this.isFallback) this._ta.value = this._buffer;
     else if (this.editor) this.editor.setValue(this._buffer);
@@ -180,6 +189,9 @@ DSA.MonacoEditor = class MonacoEditor {
   format() {
     const code = this.getValue();
     if (!code.trim()) return;
+    // Async output belongs only to this revision of the draft. File loads,
+    // edits, resets and a newer format request invalidate older results.
+    const revision = ++this._revision;
     // Prettier (loaded from CDN) actually re-wraps single-line code; Monaco's
     // built-in formatter only fixes spacing and keeps everything on one line.
     if (window.prettier && window.prettierPlugins) {
@@ -194,8 +206,10 @@ DSA.MonacoEditor = class MonacoEditor {
             printWidth: 80,
           })
         )
-          .then((out) => { if (typeof out === "string") this._applyFormatted(out); })
-          .catch(() => this._monacoFormat());
+          .then((out) => {
+            if (revision === this._revision && typeof out === "string") this._applyFormatted(out);
+          })
+          .catch(() => { if (revision === this._revision) this._monacoFormat(); });
         return;
       } catch (_) { /* fall through */ }
     }
@@ -206,7 +220,7 @@ DSA.MonacoEditor = class MonacoEditor {
     text = text.replace(/\n+$/, "");
     if (this.isFallback) {
       this._ta.value = text;
-      if (this.onChange) this.onChange(text);
+      this._didChange(text);
       return;
     }
     const ed = this.editor;
