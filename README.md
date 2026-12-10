@@ -2,7 +2,7 @@
 
 An interactive, in-browser playground to master Data Structures & Algorithms the
 **pattern-first** way — read a full walkthrough for each question, practice in
-modern ES6 JavaScript, run your own solution, and compare against the reference Python
+modern ES6 JavaScript, run your own solution, and compare against the reference JavaScript
 solution. Built with **vanilla JS + the Monaco editor** (the engine behind VS
 Code), no build step required.
 
@@ -10,13 +10,11 @@ Code), no build step required.
 
 ## Features
 
-- **100 curated questions across 16 pattern categories** — Arrays & Hashing, Two
-  Pointers, Sliding Window, Binary Search, Strings, Linked Lists, Stack & Queue,
-  Trees & BST, Heap, Backtracking, Graphs, DP, Greedy, Bit Manipulation — in the
-  exact order of the interview guide.
+- **127 problems across 20 pattern categories**, from Math & Recursion and
+  Arrays & Hashing through Tries, Union Find, and advanced data structures.
 - **Full walkthrough per question** — why it matters, the pattern, brute-force &
   optimal approaches, step-by-step intuition, dry run, time/space complexity,
-  common mistakes, interview follow-ups, a Python reference solution, and the key
+  common mistakes, interview follow-ups, a JavaScript reference solution, and the key
   takeaway.
 - **Monaco editor** with syntax highlighting, IntelliSense/function suggestions,
   and code formatting.
@@ -25,7 +23,7 @@ Code), no build step required.
 - **Multiple solutions per problem** with independent tabs and execution timing.
 - **Gamification** — XP, daily streaks, achievement badges, confetti, and four
   learning tiers (Foundations → Interview Mastery).
-- **Common login** with isolated per-name progress.
+- **Local demo profiles** with separate per-name progress.
 - **Export / Import** your progress as a JSON backup.
 - Auto-saves everything to `localStorage`.
 
@@ -41,9 +39,36 @@ Open `http://127.0.0.1:8000/`. Monaco loads from a CDN; the app has a textarea f
 
 ## How the playground works
 
-[The controller](js/AppController.js) selects a problem from [the dataset](data.js), then sends the learner's JavaScript to [the runner](js/CodeRunner.js). The runner executes the snippet in a Web Worker, captures its output, and terminates runs that reach its time limit. Use code you wrote or trust; a Web Worker and timeout are not a security boundary for hostile code.
+![DSA playground in Chromium: the problem list, Prime Number Check walkthrough, sample JavaScript, and actual worker output returning true.](docs/playground-browser.png)
 
-[Progress storage](js/StorageService.js) is in the current browser's local storage and is separate for each origin. Export before changing browsers, devices, or local-server ports, then import on the new origin. The app has no server-side backup.
+Real desktop capture of the locally served app at 1440 × 900, using the built-in
+textarea fallback and a disposable demo profile. The code and output are from a
+real Run, not a mockup or benchmark.
+
+```mermaid
+flowchart LR
+    A["Choose a problem"] --> B["Load prompt and saved draft"]
+    B --> C["Edit JavaScript"]
+    C --> D{"Run or Check?"}
+    D -->|"Run"| E["Execute snippet in Web Worker"]
+    D -->|"Check with fixtures"| F["Evaluate fixtures in Web Worker"]
+    D -->|"Check without fixtures"| J["Compare output and mark complete manually"]
+    J --> I
+    E --> G["Display logs and status"]
+    F --> H["Display results; mark complete if all pass"]
+    C -->|"Autosave"| I["Per-profile localStorage"]
+    H --> I
+```
+
+- [Dataset](data.js) and [views](js/views.js): available problems and their walkthroughs.
+- [Controller](js/AppController.js) and [editor](js/MonacoEditor.js): selection,
+  draft changes, and Run/Check actions. Check runs [test fixtures](js/tests.js) when present; otherwise the app
+  offers manual completion. Run displays output without marking completion.
+- [Runner](js/CodeRunner.js): worker, captured output, timeout and resource cleanup.
+  Use code you wrote or trust; a worker and timeout are not a security boundary.
+- [Storage](js/StorageService.js): drafts and progress stay in the current browser
+  under the current origin and profile. Export before moving browsers, devices,
+  or local-server ports. The app has no server-side backup.
 
 ## Verify runner cleanup
 
