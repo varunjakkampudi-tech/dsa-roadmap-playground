@@ -121,8 +121,44 @@ DSA.StorageService = class StorageService {
   }
   importState(json) {
     const obj = typeof json === "string" ? JSON.parse(json) : json;
-    if (!obj || typeof obj !== "object") throw new Error("Invalid backup file");
-    this.state = Object.assign(this._defaults(), obj);
-    this._persist();
+    const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+    const isSlot = (value) => isCount(value) && value > 0;
+    const isFlag = (value) => typeof value === "boolean";
+    const isString = (value) => typeof value === "string";
+    const invalid = () => new Error("Invalid progress backup: saved progress was not changed.");
+    if (!isRecord(obj)) throw invalid();
+
+    const next = this._defaults();
+    if (!Object.keys(next).some((field) => Object.hasOwn(obj, field))) throw invalid();
+    const maps = {
+      code: isString,
+      completed: isFlag,
+      awarded: isFlag,
+      unlocked: isFlag,
+      solutions: (slots) => Array.isArray(slots) && slots.every(isSlot)
+        && new Set(slots).size === slots.length,
+      active: isSlot,
+      times: (value) => Number.isFinite(value) && value >= 0,
+    };
+    for (const [field, isValue] of Object.entries(maps)) {
+      if (!Object.hasOwn(obj, field)) continue;
+      const value = obj[field];
+      if (!isRecord(value) || !Object.values(value).every(isValue)) throw invalid();
+      next[field] = { ...value };
+    }
+    for (const field of ["xp", "streak"]) {
+      if (!Object.hasOwn(obj, field)) continue;
+      if (!isCount(obj[field])) throw invalid();
+      next[field] = obj[field];
+    }
+    if (Object.hasOwn(obj, "lastActive")) {
+      if (obj.lastActive !== null && !isString(obj.lastActive)) throw invalid();
+      next.lastActive = obj.lastActive;
+    }
+
+    // Keep the current session intact if browser storage rejects the write.
+    localStorage.setItem(this.key, JSON.stringify(next));
+    this.state = next;
   }
 };

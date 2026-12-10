@@ -4,7 +4,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function makeApp({ modelChange = false, confirm = () => true } = {}) {
+function makeApp({ modelChange = false, confirm = () => true, beforeSave = () => {} } = {}) {
   const data = new Map();
   const timers = new Map();
   let latest = 0;
@@ -24,7 +24,7 @@ function makeApp({ modelChange = false, confirm = () => true } = {}) {
     location: { reload() { reloadCount++; } },
     localStorage: {
       getItem(key) { return data.get(key) ?? null; },
-      setItem(key, value) { data.set(key, value); },
+      setItem(key, value) { beforeSave(); data.set(key, value); },
     },
     setTimeout(callback) { timers.set(++latest, callback); return latest; },
     clearTimeout(id) { timers.delete(id); },
@@ -62,6 +62,7 @@ function makeApp({ modelChange = false, confirm = () => true } = {}) {
     app,
     download: () => exported,
     reloads: () => reloadCount,
+    persisted: () => data.get("dsa_playground_v2"),
     file,
     value: () => value,
     type(text) { value = text; app._autosave(text); },
@@ -165,4 +166,50 @@ test("an invalid import does not clear the pending draft", () => {
   tick();
   assert.equal(reloads(), 0);
   assert.equal(app.storage.getCode(file(1)), "keep this draft when import fails");
+});
+
+
+test("wrong-shaped backup fields cannot replace saved progress or reload", () => {
+  const { app, file, type, tick, reloads } = makeApp();
+  type("existing draft");
+  tick();
+  app.storage.toggleComplete("problem");
+  const previous = app.storage.exportState();
+  for (const backup of [[], {}, { unrelated: true }, { code: null }, { solutions: { problem: "bad" } }, { xp: "5" }]) {
+    app._importProgress({ target: { files: [{ text: JSON.stringify(backup) }], value: "bad.json" } });
+    assert.equal(reloads(), 0);
+    assert.equal(app.storage.exportState(), previous);
+  }
+  assert.equal(app.storage.getCode(file(1)), "existing draft");
+});
+
+test("backup round trip preserves active solutions, time and completed work", () => {
+  const source = makeApp();
+  const destination = makeApp();
+  source.app.addSolution();
+  source.type("second slot");
+  source.tick();
+  source.app.storage.toggleComplete("example");
+  source.app.storage.awardXp("example", 10);
+  source.app.storage.setTime("example", 2, 0.25);
+  const text = source.app.storage.exportState();
+  destination.app._importProgress({ target: { files: [{ text }], value: "ok.json" } });
+  assert.equal(destination.reloads(), 1);
+  assert.equal(destination.app.storage.exportState(), text);
+});
+
+test("an import that browser storage cannot save does not replace the session", () => {
+  let rejectWrite = false;
+  const { app, file, type, tick, reloads, persisted } = makeApp({
+    beforeSave() { if (rejectWrite) throw new Error("Storage quota exceeded"); },
+  });
+  type("existing draft");
+  tick();
+  const before = app.storage.exportState();
+  rejectWrite = true;
+  const text = JSON.stringify({ code: { [file(1)]: "invalid write" } });
+  app._importProgress({ target: { files: [{ text }], value: "quota.json" } });
+  assert.equal(reloads(), 0);
+  assert.equal(app.storage.exportState(), before);
+  assert.deepEqual(JSON.parse(persisted()), JSON.parse(before));
 });
